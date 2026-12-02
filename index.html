@@ -1,0 +1,1152 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mes Aides Étudiant</title>
+  <meta name="description" content="Découvre en 2 minutes les aides nationales et régionales auxquelles tu as droit en tant que jeune ou étudiant en France. 100 % anonyme." />
+
+  <!-- Police -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com/3.4.10"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] },
+          colors: {
+            marianne: { 50: '#f0f0ff', 100: '#e3e3fd', 200: '#cacafb', 500: '#3a3aff', 700: '#1212ff', 900: '#000091' },
+            rouge: '#e1000f',
+          },
+        },
+      },
+    };
+  </script>
+
+  <!-- React, ReactDOM, Babel (JSX dans le navigateur), icônes Lucide -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.24.7/babel.min.js"></script>
+  <script>window.react = window.React;</script>
+  <script src="https://unpkg.com/lucide-react@0.454.0/dist/umd/lucide-react.min.js"></script>
+
+  <style>
+    body { background: #f6f6f6; }
+    .fade-in { animation: fadeIn .25s ease-out; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+    @media print {
+      body * { visibility: hidden; }
+      #zone-impression, #zone-impression * { visibility: visible; }
+      #zone-impression { position: absolute; inset: 0; padding: 24px; }
+      .no-print { display: none !important; }
+    }
+  </style>
+</head>
+<body class="font-sans text-slate-800 antialiased">
+  <div id="root">
+    <p style="padding:24px;font-family:sans-serif">Chargement de l'application…</p>
+  </div>
+
+<script type="text/babel" data-presets="react">
+/* =====================================================================
+   MES AIDES ÉTUDIANT — application 100 % côté navigateur
+   Aucune donnée n'est stockée ni envoyée : tout reste dans l'état React.
+
+   Le fichier est organisé en 3 sections :
+     1. DONNÉES      — questions, barèmes, aides régionales (à mettre à jour ici)
+     2. MOTEUR       — calcul de l'éligibilité (computeAides)
+     3. INTERFACE    — composants React
+   ===================================================================== */
+
+const { useState, useMemo, useEffect, useRef } = React;
+
+/* Icônes : on utilise lucide-react si la librairie est chargée,
+   sinon on affiche un simple point (l'application reste utilisable). */
+const Lucide = window.LucideReact || window.lucideReact || {};
+function Icon({ name, className = 'w-5 h-5', ...rest }) {
+  const Comp = Lucide[name];
+  if (!Comp) return <span className={'inline-block rounded-full bg-current opacity-40 ' + className} style={{ width: 8, height: 8 }} aria-hidden="true" />;
+  return <Comp className={className} aria-hidden="true" {...rest} />;
+}
+
+/* =====================================================================
+   1. DONNÉES
+   ===================================================================== */
+
+const DATE_VERIFICATION = '02/12/2026';
+
+/* Barème des bourses sur critères sociaux 2025-2026 (montants annuels,
+   versés en 10 mensualités) — arrêté du 15 avril 2025. */
+const BAREME_BOURSE = [
+  { echelon: '0 bis', annuel: 1454 },
+  { echelon: '1', annuel: 2163 },
+  { echelon: '2', annuel: 3071 },
+  { echelon: '3', annuel: 3828 },
+  { echelon: '4', annuel: 4587 },
+  { echelon: '5', annuel: 5212 },
+  { echelon: '6', annuel: 5506 },
+  { echelon: '7', annuel: 6335 },
+];
+
+const REGIONS = [
+  { id: 'idf', label: 'Île-de-France' },
+  { id: 'ara', label: 'Auvergne-Rhône-Alpes' },
+  { id: 'naq', label: 'Nouvelle-Aquitaine' },
+  { id: 'occ', label: 'Occitanie' },
+  { id: 'hdf', label: 'Hauts-de-France' },
+  { id: 'paca', label: "Provence-Alpes-Côte d'Azur" },
+  { id: 'ge', label: 'Grand Est' },
+  { id: 'pdl', label: 'Pays de la Loire' },
+  { id: 'bre', label: 'Bretagne' },
+  { id: 'nor', label: 'Normandie' },
+  { id: 'bfc', label: 'Bourgogne-Franche-Comté' },
+  { id: 'cvl', label: 'Centre-Val de Loire' },
+  { id: 'cor', label: 'Corse' },
+  { id: 'om', label: 'Outre-mer (DROM-COM)' },
+];
+
+/* Les 12 questions (+ 1 question complémentaire conditionnelle). */
+const QUESTIONS = [
+  {
+    id: 'age', titre: 'Quel âge as-tu ?', icon: 'Cake',
+    options: [
+      { v: 'lt18', l: 'Moins de 18 ans' },
+      { v: '18-20', l: '18 à 20 ans' },
+      { v: '21-24', l: '21 à 24 ans' },
+      { v: '25+', l: '25 ans et plus' },
+    ],
+  },
+  {
+    id: 'statut', titre: 'Quel est ton statut principal ?', icon: 'GraduationCap',
+    options: [
+      { v: 'initiale', l: 'Étudiant en formation initiale' },
+      { v: 'alternant', l: 'Alternant', d: 'Apprentissage ou professionnalisation' },
+      { v: 'salarie', l: 'Étudiant salarié' },
+      { v: 'lyceen', l: 'Lycéen', d: 'Post-bac (BTS en lycée) ou voie pro' },
+      { v: 'stage', l: 'En stage gratifié' },
+    ],
+  },
+  {
+    id: 'niveau', titre: "Quel est ton niveau d'études actuel ?", icon: 'BookOpen',
+    options: [
+      { v: 'bac', l: 'Bac ou infra-bac' },
+      { v: 'bac12', l: 'Bac+1 à Bac+2', d: 'BTS, BUT, L1-L2' },
+      { v: 'bac3', l: 'Bac+3', d: 'Licence, Bachelor' },
+      { v: 'bac45', l: 'Bac+4 à Bac+5', d: 'Master, Ingénieur, Commerce' },
+      { v: 'doctorat', l: 'Doctorat' },
+    ],
+  },
+  {
+    id: 'etab', titre: "Dans quel type d'établissement es-tu ?", icon: 'School',
+    options: [
+      { v: 'public', l: 'Établissement public', d: 'Université, IUT, lycée' },
+      { v: 'prive_habilite', l: "Privé reconnu par l'État", d: 'Habilité à recevoir des boursiers' },
+      { v: 'cfa', l: 'CFA', d: "Centre de formation d'apprentis" },
+      { v: 'hors_contrat', l: 'École privée hors contrat' },
+    ],
+  },
+  {
+    id: 'region', titre: 'Dans quelle région habites-tu ?', icon: 'MapPin', grille: true,
+    options: REGIONS.map((r) => ({ v: r.id, l: r.label })),
+  },
+  {
+    id: 'logement', titre: 'Où vis-tu actuellement ?', icon: 'Home',
+    options: [
+      { v: 'parents', l: 'Chez mes parents' },
+      { v: 'locataire', l: 'Locataire seul', d: 'Parc privé' },
+      { v: 'coloc', l: 'En colocation' },
+      { v: 'crous', l: 'Résidence universitaire CROUS' },
+      { v: 'fjt', l: 'Foyer jeunes travailleurs ou internat' },
+    ],
+  },
+  {
+    id: 'loyer', titre: 'Quel est ton loyer mensuel (charges comprises) ?', icon: 'Wallet',
+    options: [
+      { v: '0', l: 'Aucun', d: 'Logé gratuitement' },
+      { v: 'lt400', l: 'Moins de 400 €' },
+      { v: '400-650', l: 'Entre 400 € et 650 €' },
+      { v: 'gt650', l: 'Plus de 650 €' },
+    ],
+  },
+  {
+    id: 'distance', titre: "Quelle distance sépare le domicile de tes parents de ton lieu d'études ?", icon: 'Route',
+    options: [
+      { v: 'lt30', l: 'Moins de 30 km' },
+      { v: '30-250', l: 'Entre 30 et 250 km' },
+      { v: 'gt250', l: 'Plus de 250 km' },
+    ],
+  },
+  {
+    id: 'revParents', titre: 'Quels sont les revenus fiscaux de ton foyer parental ?', icon: 'Landmark',
+    aide: 'Ou tes revenus personnels si tu es indépendant fiscalement. En cas de doute, le simulateur du CROUS te donne ton échelon.',
+    options: [
+      { v: 'tres_modestes', l: 'Très modestes', d: 'Échelons 5 à 7' },
+      { v: 'modestes', l: 'Modestes', d: 'Échelons 2 à 4' },
+      { v: 'moyens', l: 'Moyens', d: 'Échelons 0 bis à 1' },
+      { v: 'eleves', l: 'Élevés', d: 'Non boursier' },
+    ],
+  },
+  {
+    id: 'revPerso', titre: 'Quels sont tes revenus personnels mensuels nets (hors aides) ?', icon: 'Coins',
+    options: [
+      { v: '0', l: '0 €' },
+      { v: 'lt600', l: 'Moins de 600 €' },
+      { v: '600-1100', l: 'Entre 600 € et 1 100 €' },
+      { v: 'gt1100', l: 'Plus de 1 100 €' },
+    ],
+  },
+  {
+    id: 'famille', titre: 'Quelle est ta situation familiale et de mobilité ?', icon: 'Users',
+    options: [
+      { v: 'celib', l: 'Célibataire sans enfant' },
+      { v: 'couple', l: 'En couple' },
+      { v: 'enfants', l: 'Avec enfant(s) à charge' },
+      { v: 'mobilite', l: 'Projet de mobilité internationale', d: "Stage ou échange à l'étranger prévu" },
+    ],
+  },
+  {
+    id: 'specifique', titre: 'Es-tu dans une de ces situations ?', icon: 'HeartHandshake', multiple: true,
+    aide: 'Plusieurs choix possibles.',
+    options: [
+      { v: 'rqth', l: 'Situation de handicap', d: 'RQTH ou reconnaissance MDPH' },
+      { v: 'ase', l: "Aide sociale à l'enfance (ASE)", d: 'Ou ancien enfant confié' },
+      { v: 'pupille', l: 'Pupille de la Nation' },
+      { v: 'aucune', l: 'Aucune de ces situations' },
+    ],
+  },
+];
+
+const QUESTION_MENTION = {
+  id: 'mention', titre: 'As-tu obtenu la mention « Très bien » au bac (session 2025 ou 2026) ?', icon: 'Award',
+  aide: "Question complémentaire : elle sert uniquement à vérifier l'aide au mérite.",
+  options: [
+    { v: 'oui', l: 'Oui' },
+    { v: 'non', l: 'Non' },
+    { v: 'nsp', l: 'Je ne sais pas encore' },
+  ],
+};
+
+const CATEGORIES = [
+  { id: 'toutes', label: 'Toutes', icon: 'LayoutGrid' },
+  { id: 'logement', label: 'Logement', icon: 'Home' },
+  { id: 'etudes', label: 'Bourses & Études', icon: 'GraduationCap' },
+  { id: 'alternance', label: 'Alternance', icon: 'Briefcase' },
+  { id: 'region', label: 'Régionales', icon: 'MapPin' },
+  { id: 'culture', label: 'Culture & Permis', icon: 'Ticket' },
+];
+
+const LIENS = {
+  caf: 'https://www.caf.fr/allocataires/mes-services-en-ligne/faire-une-simulation',
+  dse: 'https://www.messervices.etudiant.gouv.fr/',
+  simuCrous: 'https://simulateur.lescrous.fr/',
+  etudiant: 'https://www.etudiant.gouv.fr/',
+  merite: 'https://www.etudiant.gouv.fr/fr/aide-au-merite-1291',
+  passCulture: 'https://pass.culture.fr/',
+  mobiliJeune: 'https://www.actionlogement.fr/l-aide-mobili-jeune',
+  visale: 'https://www.visale.fr/',
+  locaPass: 'https://www.actionlogement.fr/',
+  servicePublic: 'https://www.service-public.gouv.fr/',
+  unJeune: 'https://www.1jeune1solution.gouv.fr/mes-aides',
+  mdph: 'https://www.monparcourshandicap.gouv.fr/',
+  onacvg: 'https://www.onac-vg.fr/',
+};
+
+/* =====================================================================
+   2. MOTEUR D'ÉLIGIBILITÉ
+   ===================================================================== */
+
+const LIB = {};
+QUESTIONS.concat([QUESTION_MENTION]).forEach((q) => {
+  LIB[q.id] = {};
+  q.options.forEach((o) => { LIB[q.id][o.v] = o.l; });
+});
+const lib = (id, v) => (LIB[id] && LIB[id][v]) || v;
+
+const euros = (n) => Math.round(n).toLocaleString('fr-FR') + ' €';
+
+/* Profil dérivé des réponses : on calcule une fois les indicateurs utiles. */
+function profil(a) {
+  const spec = a.specifique || [];
+  const etudiantSup = a.niveau !== 'bac' || a.statut !== 'lyceen';
+  const loge = ['locataire', 'coloc', 'crous', 'fjt'].includes(a.logement) && a.loyer !== '0';
+  const majeur = a.age !== 'lt18';
+  return {
+    spec,
+    ase: spec.includes('ase'),
+    rqth: spec.includes('rqth'),
+    pupille: spec.includes('pupille'),
+    etudiantSup,
+    loge,
+    majeur,
+    moins26: a.age !== '25+',
+    alternant: a.statut === 'alternant',
+    travaille: a.statut === 'alternant' || a.statut === 'salarie',
+    mobilite: a.famille === 'mobilite',
+  };
+}
+
+/* Estimation de l'échelon de bourse (approximation pédagogique). Le vrai
+   calcul combine revenu brut global et points de charge : seule la
+   simulation CROUS fait foi. */
+function estimerBourse(a, p) {
+  const raisonsRefus = [];
+  const formationOk = ['initiale', 'salarie', 'stage', 'lyceen'].includes(a.statut);
+  if (!formationOk) raisonsRefus.push("les alternants ne peuvent pas cumuler bourse et salaire d'apprenti");
+  if (!['public', 'prive_habilite'].includes(a.etab)) raisonsRefus.push("l'établissement doit être public ou habilité");
+  if (a.niveau === 'bac' || a.niveau === 'doctorat') raisonsRefus.push("le niveau d'études doit être entre Bac+1 et Bac+5");
+  if (a.revParents === 'eleves' && !p.ase) raisonsRefus.push('les revenus du foyer dépassent les plafonds');
+  if (raisonsRefus.length) return { eligible: false, raisonsRefus };
+
+  let idx;
+  if (p.ase) idx = 7;
+  else {
+    const base = { tres_modestes: 5, modestes: 2, moyens: 0 }[a.revParents];
+    const ptsDistance = { lt30: 0, '30-250': 1, gt250: 2 }[a.distance] || 0;
+    const ptsEnfant = a.famille === 'enfants' ? 1 : 0;
+    const max = { tres_modestes: 7, modestes: 4, moyens: 1 }[a.revParents];
+    idx = Math.min(base + ptsDistance + ptsEnfant, max);
+  }
+  const b = BAREME_BOURSE[idx];
+  return { eligible: true, idx, echelon: b.echelon, annuel: b.annuel, mensuel: b.annuel / 10 };
+}
+
+/* Estimation APL / ALS : fourchette indicative selon loyer, logement, région, revenus. */
+function estimerAPL(a, p) {
+  const base = { lt400: [60, 150], '400-650': [130, 240], gt650: [170, 290] }[a.loyer];
+  if (!base) return null;
+  let [min, max] = base;
+  if (a.logement === 'crous') { min = Math.round(min * 0.7); max = Math.round(max * 0.8); }
+  if (a.logement === 'coloc') { min = Math.round(min * 0.8); max = Math.round(max * 0.85); }
+  if (a.region === 'idf') { min += 15; max += 25; }
+  if (a.revPerso === 'gt1100') { min = Math.round(min * 0.4); max = Math.round(max * 0.6); }
+  else if (a.revPerso === '600-1100') { min = Math.round(min * 0.8); max = Math.round(max * 0.9); }
+  if (a.famille === 'enfants') { min += 40; max += 80; }
+  return [min, max];
+}
+
+/* --- Aides nationales ------------------------------------------------- */
+function aidesNationales(a, p) {
+  const out = [];
+  const bourse = estimerBourse(a, p);
+  const boursier = bourse.eligible;
+  const reg = REGIONS.find((r) => r.id === a.region);
+
+  /* Logement --------------------------------------------------------- */
+  if (p.loge) {
+    const [min, max] = estimerAPL(a, p);
+    out.push({
+      id: 'apl', categorie: 'logement', icon: 'Home',
+      nom: a.logement === 'crous' || a.logement === 'fjt' ? 'APL (aide personnalisée au logement)' : 'APL / ALS (aide au logement)',
+      organisme: 'CAF (ou MSA)',
+      montant: { type: 'mensuel', valeur: Math.round((min + max) / 2), label: `≈ ${euros(min)} à ${euros(max)} / mois` },
+      raisons: [lib('logement', a.logement), `Loyer : ${lib('loyer', a.loyer).toLowerCase()}`, a.revPerso === 'gt1100' ? 'Montant réduit car tes revenus sont plus élevés' : 'Revenus personnels pris en compte'],
+      etapes: ['Fais une simulation sur caf.fr', 'Crée ton compte et dépose ta demande en ligne dès ton entrée dans le logement', 'Envoie ton bail et l’attestation de loyer remplie par le bailleur'],
+      lien: LIENS.caf, action: 'Simuler sur caf.fr',
+    });
+  }
+  if (p.majeur && a.age !== '25+' && ['locataire', 'coloc', 'crous', 'fjt'].includes(a.logement)) {
+    out.push({
+      id: 'visale', categorie: 'logement', icon: 'ShieldCheck',
+      nom: 'Garantie Visale', organisme: 'Action Logement',
+      montant: { type: 'avantage', label: 'Caution gratuite (loyers impayés couverts)' },
+      raisons: ['18 à 30 ans', 'Locataire ou futur locataire'],
+      etapes: ['Crée ton espace sur visale.fr', 'Obtiens ton visa certifié (sous 48 h en général)', 'Transmets-le au propriétaire avec ton dossier de location'],
+      lien: LIENS.visale, action: 'Faire la demande',
+      note: 'Fonctionne aussi pour une recherche de logement en cours.',
+    });
+    if (p.travaille || boursier || a.statut === 'stage') {
+      out.push({
+        id: 'locapass', categorie: 'logement', icon: 'KeyRound',
+        nom: 'Avance Loca-Pass', organisme: 'Action Logement',
+        montant: { type: 'avantage', label: "Prêt à 0 % du dépôt de garantie (jusqu'à 1 200 €)" },
+        raisons: ['Moins de 30 ans', p.travaille ? lib('statut', a.statut) : boursier ? 'Étudiant boursier (estimé)' : 'Stagiaire', 'Locataire'],
+        etapes: ['Fais ta demande en ligne sur actionlogement.fr', 'Au plus tard 2 mois après l’entrée dans le logement', 'Rembourse en petites mensualités (minimum 20 €/mois)'],
+        lien: LIENS.locaPass, action: 'Faire la demande',
+      });
+    }
+  }
+  if (p.alternant && p.loge) {
+    out.push({
+      id: 'mobilijeune', categorie: 'alternance', icon: 'Building2',
+      nom: 'Aide Mobili-Jeune', organisme: 'Action Logement',
+      montant: { type: 'mensuel', valeur: 70, label: '10 € à 100 € / mois (max. 1 100 €/an)' },
+      raisons: ['Alternant', a.age === '25+' ? 'À condition d’avoir moins de 30 ans' : 'Moins de 30 ans', 'Tu paies un loyer'],
+      etapes: ['Vérifie que ton employeur est du secteur privé non agricole', 'Dépose ta demande sur actionlogement.fr (jusqu’à 6 mois après le début du contrat)', 'Joins contrat d’alternance, bail et quittance'],
+      lien: LIENS.mobiliJeune, action: 'Faire la demande',
+      note: 'Salaire brut ≤ 120 % du SMIC. Dans la limite de l’enveloppe budgétaire annuelle.',
+    });
+  }
+
+  /* Bourses & études -------------------------------------------------- */
+  if (boursier) {
+    out.push({
+      id: 'bourse', categorie: 'etudes', icon: 'GraduationCap',
+      nom: `Bourse sur critères sociaux — échelon ${bourse.echelon} (estimé)`, organisme: 'CROUS',
+      montant: { type: 'mensuel', valeur: bourse.mensuel, label: `≈ ${euros(bourse.mensuel)} / mois (${euros(bourse.annuel)} / an sur 10 mois)` },
+      raisons: [
+        p.ase ? 'Jeune confié à l’ASE : échelon 7 automatique' : `Revenus du foyer : ${lib('revParents', a.revParents).toLowerCase()}`,
+        `Distance : ${lib('distance', a.distance).toLowerCase()}`,
+        lib('etab', a.etab),
+        a.age === '25+' ? 'Attention : 1re demande avant 28 ans' : 'Âge compatible (moins de 28 ans)',
+      ],
+      etapes: ['Simule ton échelon sur le simulateur CROUS', 'Remplis le Dossier social étudiant (DSE) sur messervices.etudiant.gouv.fr (de mars à mai)', 'Confirme ton inscription à la rentrée pour déclencher les versements'],
+      lien: LIENS.dse, action: 'Faire la demande (DSE)',
+      note: a.region === 'om' ? 'Montant majoré de 300 €/an pour les études en outre-mer.' : undefined,
+    });
+
+    if (a.niveau === 'bac12') {
+      if (a.mention === 'oui' || a.mention === 'nsp') {
+        out.push({
+          id: 'merite', categorie: 'etudes', icon: 'Award',
+          nom: 'Aide au mérite', organisme: 'CROUS',
+          montant: { type: 'annuel', valeur: 900, label: '900 € / an (100 € sur 9 mois)' },
+          raisons: ['Boursier (estimé)', 'Bac+1', a.mention === 'oui' ? 'Mention Très bien au bac' : 'Sous condition : mention Très bien au bac'],
+          conditionnel: a.mention !== 'oui',
+          etapes: ['Rien à demander : elle est attribuée automatiquement', 'Vérifie que ton DSE est complet', 'Le versement s’ajoute à ta bourse'],
+          lien: LIENS.merite, action: 'En savoir plus',
+        });
+      }
+      if (a.distance !== 'lt30') {
+        out.push({
+          id: 'mobparcoursup', categorie: 'etudes', icon: 'Plane',
+          nom: 'Aide à la mobilité Parcoursup', organisme: 'Rectorat / CROUS',
+          montant: { type: 'annuel', valeur: 500, label: '500 € (une fois)' },
+          raisons: ['Néo-bachelier boursier (estimé)', 'Études loin de chez tes parents', 'Sous condition : changement d’académie'],
+          conditionnel: true,
+          etapes: ['Demande-la depuis ton dossier Parcoursup après avoir accepté une formation hors académie', 'Joins ton avis de bourse de lycée ou de bourse CROUS', 'Versement avant la rentrée'],
+          lien: 'https://www.parcoursup.gouv.fr/', action: 'Voir sur Parcoursup',
+        });
+      }
+    }
+    if (a.niveau === 'bac45' && a.distance !== 'lt30') {
+      out.push({
+        id: 'mobmaster', categorie: 'etudes', icon: 'Plane',
+        nom: 'Aide à la mobilité en master', organisme: 'CROUS',
+        montant: { type: 'annuel', valeur: 1000, label: '1 000 € (une fois)' },
+        raisons: ['Boursier (estimé)', 'Entrée en M1', 'Sous condition : changement de région académique après la licence'],
+        conditionnel: true,
+        etapes: ['Fais ta demande sur messervices.etudiant.gouv.fr', 'Joins ton attestation d’inscription en M1', 'Versement par le CROUS'],
+        lien: LIENS.dse, action: 'Faire la demande',
+      });
+    }
+    if (p.mobilite) {
+      out.push({
+        id: 'ami', categorie: 'etudes', icon: 'Globe',
+        nom: 'Aide à la mobilité internationale (AMI)', organisme: 'Établissement / CROUS',
+        montant: { type: 'avantage', label: '≈ 400 € / mois pendant 2 à 9 mois' },
+        raisons: ['Boursier (estimé)', "Projet d'études ou de stage à l'étranger"],
+        etapes: ['Rapproche-toi du service des relations internationales de ton établissement', 'Dépose ton dossier avant le départ', 'Cumulable avec la bourse et Erasmus+'],
+        lien: LIENS.etudiant, action: 'En savoir plus',
+        note: 'Montant fixé par chaque établissement.',
+      });
+    }
+  } else if (a.statut === 'lyceen' && a.niveau === 'bac' && ['tres_modestes', 'modestes'].includes(a.revParents)) {
+    out.push({
+      id: 'bourselycee', categorie: 'etudes', icon: 'School',
+      nom: 'Bourse de lycée', organisme: 'Éducation nationale',
+      montant: { type: 'annuel', valeur: 700, label: '≈ 450 € à 1 000 € / an selon l’échelon' },
+      raisons: ['Lycéen', `Revenus du foyer : ${lib('revParents', a.revParents).toLowerCase()}`],
+      etapes: ['Simule sur education.gouv.fr', 'Fais la demande via ÉduConnect (services en ligne)', 'Versement par trimestre'],
+      lien: 'https://www.education.gouv.fr/', action: 'Simuler',
+    });
+  }
+
+  if (p.etudiantSup) {
+    out.push({
+      id: 'repas', categorie: 'etudes', icon: 'Utensils',
+      nom: 'Repas au restaurant universitaire à 1 €', organisme: 'CROUS',
+      montant: { type: 'avantage', label: 'Repas complet à 1 €' },
+      raisons: ['Ouvert à tous les étudiants depuis mai 2026, sans condition de ressources', a.statut === 'alternant' ? 'Alternants : avec la carte d’étudiant des métiers' : 'Sur présentation de ta carte étudiante'],
+      etapes: ['Active ta carte Izly ou ta carte étudiante', 'Va dans n’importe quel restaurant universitaire CROUS', 'Paie 1 € par repas'],
+      lien: LIENS.etudiant, action: 'En savoir plus',
+    });
+  }
+
+  /* Alternance & emploi ---------------------------------------------- */
+  if (p.majeur && (p.travaille || a.famille === 'enfants') && (a.revPerso === 'gt1100' || (a.famille === 'enfants' && a.revPerso !== '0'))) {
+    out.push({
+      id: 'prime', categorie: 'alternance', icon: 'TrendingUp',
+      nom: "Prime d'activité", organisme: 'CAF (ou MSA)',
+      montant: { type: 'mensuel', valeur: 150, label: '≈ 80 € à 230 € / mois' },
+      raisons: ['18 ans ou plus', a.revPerso === 'gt1100' ? 'Revenus d’activité supérieurs à 78 % du SMIC net (≈ 1 117 €)' : 'Parent : seuil de 78 % du SMIC non applicable', lib('statut', a.statut)],
+      etapes: ['Fais une simulation sur caf.fr', 'Fais la demande en ligne', 'Déclare tes revenus tous les 3 mois'],
+      lien: LIENS.caf, action: 'Simuler sur caf.fr',
+      note: a.alternant ? 'Pour les apprentis, le salaire atteint souvent ce seuil à partir de la 2e année.' : undefined,
+    });
+  }
+  if (p.alternant && p.majeur) {
+    out.push({
+      id: 'permisapprenti', categorie: 'culture', icon: 'Car',
+      nom: 'Aide au permis B pour les apprentis', organisme: 'État (via le CFA)',
+      montant: { type: 'annuel', valeur: 500, label: '500 € (une fois)' },
+      raisons: ['18 ans ou plus', 'Alternant', 'Sous condition : contrat d’apprentissage (pas de professionnalisation)'],
+      conditionnel: true,
+      etapes: ['Inscris-toi dans une auto-école', 'Demande le formulaire à ton CFA avec le devis ou la facture', 'Le CFA verse l’aide (cumulable avec les autres aides au permis)'],
+      lien: LIENS.servicePublic, action: 'En savoir plus',
+    });
+  }
+
+  /* Culture ----------------------------------------------------------- */
+  if (a.age === 'lt18') {
+    out.push({
+      id: 'passculture', categorie: 'culture', icon: 'Ticket',
+      nom: 'Pass Culture (17 ans)', organisme: 'Ministère de la Culture',
+      montant: { type: 'annuel', valeur: 50, label: '50 € à 17 ans' },
+      raisons: ['Moins de 18 ans', 'Sous condition : avoir 17 ans'], conditionnel: true,
+      etapes: ['Télécharge l’application pass Culture', 'Vérifie ton identité', 'Réserve livres, concerts, cinéma…'],
+      lien: LIENS.passCulture, action: "Ouvrir l'application",
+    });
+  } else if (a.age === '18-20') {
+    const bonus = boursier || p.rqth;
+    out.push({
+      id: 'passculture', categorie: 'culture', icon: 'Ticket',
+      nom: 'Pass Culture (18 ans)', organisme: 'Ministère de la Culture',
+      montant: { type: 'annuel', valeur: bonus ? 200 : 150, label: bonus ? '150 € + 50 € de bonus' : '150 €' },
+      raisons: ['Sous condition : avoir 18 ans pour activer le crédit', 'Utilisable jusqu’à la veille de tes 21 ans', bonus ? 'Bonus : boursier ou en situation de handicap' : 'Crédit de base'],
+      conditionnel: true,
+      etapes: ['Télécharge l’application pass Culture', 'Vérifie ton identité (FranceConnect ou pièce d’identité)', 'Réserve tes sorties et achats culturels'],
+      lien: LIENS.passCulture, action: "Ouvrir l'application",
+    });
+  }
+
+  /* Situations spécifiques ------------------------------------------- */
+  if (p.ase) {
+    out.push({
+      id: 'ase', categorie: 'etudes', icon: 'HeartHandshake',
+      nom: 'Accompagnement jeune majeur (ex-ASE)', organisme: 'Département',
+      montant: { type: 'avantage', label: "Accompagnement et aide financière jusqu'à 21 ans" },
+      raisons: ['Jeune confié ou anciennement confié à l’ASE'],
+      etapes: ['Contacte ton référent ASE ou le service enfance du département', 'Demande un contrat jeune majeur (droit jusqu’à 21 ans)', 'Signale ta situation au CROUS : logement prioritaire et bourse à l’échelon 7'],
+      lien: LIENS.servicePublic, action: 'En savoir plus',
+    });
+  }
+  if (p.rqth) {
+    out.push({
+      id: 'handicap', categorie: 'etudes', icon: 'Accessibility',
+      nom: 'Accompagnement handicap dans les études', organisme: 'Établissement / MDPH',
+      montant: { type: 'avantage', label: 'Aménagements, aides humaines et techniques' },
+      raisons: ['Situation de handicap reconnue'],
+      etapes: ['Contacte la mission handicap de ton établissement', 'Demande des aménagements d’études et d’examens', 'Vérifie tes droits MDPH (PCH, AAH dès 20 ans selon ton taux)'],
+      lien: LIENS.mdph, action: 'Mon parcours handicap',
+      note: boursier ? 'Les étudiants boursiers en situation de handicap peuvent conserver leur bourse plus longtemps.' : undefined,
+    });
+  }
+  if (p.pupille) {
+    out.push({
+      id: 'pupille', categorie: 'etudes', icon: 'Medal',
+      nom: 'Aides aux pupilles de la Nation', organisme: 'ONaCVG',
+      montant: { type: 'avantage', label: 'Aides financières aux études, exonérations' },
+      raisons: ['Pupille de la Nation'],
+      etapes: ['Contacte le service départemental de l’ONaCVG', 'Présente ton projet d’études et ton budget', 'Demande aussi l’exonération des frais d’inscription'],
+      lien: LIENS.onacvg, action: 'Contacter l’ONaCVG',
+    });
+  }
+  return out;
+}
+
+/* --- Aides régionales ---------------------------------------------------
+   Chaque aide : cible(a, p) → true si la personne est concernée. */
+const AIDES_REGIONALES = {
+  idf: [
+    { nom: 'Forfait Imagine R (tarif jeunes)', icon: 'TrainFront', montant: { type: 'avantage', label: 'Transport illimité à prix réduit (≈ moitié prix)' },
+      cible: (a, p) => p.moins26, raisons: ['Moins de 26 ans', 'Scolarisé ou étudiant en Île-de-France'],
+      etapes: ['Souscris sur iledefrance-mobilites.fr', 'Joins ton certificat de scolarité', 'Les boursiers peuvent demander une réduction supplémentaire'],
+      lien: 'https://www.iledefrance-mobilites.fr/', organisme: 'Île-de-France Mobilités / Région' },
+    { nom: 'Aide régionale au permis de conduire', icon: 'Car', categorie: 'culture', montant: { type: 'annuel', valeur: 1300, label: "Jusqu'à 1 300 €" },
+      cible: (a, p) => p.majeur && a.age !== '25+' && (a.statut === 'lyceen' || p.alternant || ['tres_modestes', 'modestes'].includes(a.revParents)), raisons: ['18 à 25 ans', 'Lycéen pro, alternant ou jeune en insertion'], conditionnel: true,
+      etapes: ['Vérifie ton éligibilité sur iledefrance.fr', 'Constitue ton dossier (mission locale ou lycée)', 'L’aide est versée à l’auto-école'],
+      lien: 'https://www.iledefrance.fr/', organisme: 'Région Île-de-France' },
+    { nom: 'LABAZ — bons plans jeunes', icon: 'Sparkles', montant: { type: 'avantage', label: 'Réductions culture, sport, loisirs' },
+      cible: (a, p) => p.moins26, raisons: ['Jeune francilien'],
+      etapes: ['Crée ton compte LABAZ', 'Choisis tes offres', 'Profite des réductions'], lien: 'https://www.iledefrance.fr/', organisme: 'Région Île-de-France' },
+    { nom: 'Aide à la mobilité internationale (AMIE)', icon: 'Globe', montant: { type: 'annuel', valeur: 1000, label: '≈ 450 € à 1 600 € selon la durée' },
+      cible: (a, p) => p.mobilite && p.etudiantSup, raisons: ['Étudiant francilien', "Stage ou séjour d'études à l'étranger"],
+      etapes: ['Renseigne-toi auprès de ton établissement', 'Dépose le dossier avant ton départ', 'Versement pendant la mobilité'], lien: 'https://www.iledefrance.fr/', organisme: 'Région Île-de-France' },
+  ],
+  ara: [
+    { nom: "PASS'Région jeunes", icon: 'CreditCard', montant: { type: 'annuel', valeur: 150, label: 'Avantages culture, sport, permis (200 € à 500 €), manuels' },
+      cible: (a, p) => a.age !== '25+', raisons: ['15 à 25 ans', 'Lycéen, apprenti, étudiant ou jeune en insertion'],
+      etapes: ['Commande ton PASS sur le site de la Région', 'Active tes avantages', 'Pour le permis : engagement bénévole demandé'],
+      lien: 'https://www.auvergnerhonealpes.fr/', organisme: 'Région Auvergne-Rhône-Alpes' },
+    { nom: 'Bourse régionale de mobilité internationale', icon: 'Globe', montant: { type: 'avantage', label: 'Aide mensuelle pendant le séjour' },
+      cible: (a, p) => p.mobilite, raisons: ["Projet à l'étranger"],
+      etapes: ['Contacte ton service relations internationales', 'Dépose le dossier', 'Versement pendant le séjour'], lien: 'https://www.auvergnerhonealpes.fr/', organisme: 'Région Auvergne-Rhône-Alpes' },
+  ],
+  naq: [
+    { nom: 'Aide régionale à la mobilité internationale', icon: 'Globe', montant: { type: 'avantage', label: 'Aide forfaitaire selon durée et destination' },
+      cible: (a, p) => p.mobilite, raisons: ["Projet d'études ou de stage à l'étranger"],
+      etapes: ["Vérifie l'appel à candidatures de la Région", 'Dépose ta demande via ton établissement', 'Versement pendant la mobilité'],
+      lien: 'https://www.nouvelle-aquitaine.fr/', organisme: 'Région Nouvelle-Aquitaine' },
+    { nom: 'Aides régionales jeunes (permis, équipement, transport)', icon: 'CreditCard', montant: { type: 'avantage', label: 'Selon ta situation' },
+      cible: (a, p) => a.age !== '25+', raisons: ['Moins de 26 ans', 'Résident en Nouvelle-Aquitaine'],
+      etapes: ['Consulte le guide des aides jeunes de la Région', 'Vérifie les conditions', 'Dépose ta demande en ligne'],
+      lien: 'https://www.nouvelle-aquitaine.fr/', organisme: 'Région Nouvelle-Aquitaine' },
+  ],
+  occ: [
+    { nom: 'Carte Jeune Région', icon: 'CreditCard', montant: { type: 'avantage', label: 'Manuels gratuits, offres culture et sport' },
+      cible: (a, p) => a.statut === 'lyceen' || p.alternant, raisons: ['Lycéen ou apprenti en Occitanie'],
+      etapes: ['Commande ta carte sur le site de la Région', 'Active ton compte', 'Utilise tes avantages chez les partenaires'], lien: 'https://www.laregion.fr/', organisme: 'Région Occitanie' },
+    { nom: 'loRdi — ordinateur portable', icon: 'Laptop', montant: { type: 'avantage', label: 'Ordinateur fourni gratuitement' },
+      cible: (a, p) => (a.statut === 'lyceen' && a.niveau === 'bac') || (p.alternant && a.etab === 'cfa'), raisons: ['Lycéen ou apprenti en CFA'], conditionnel: true,
+      etapes: ['Fais la demande avec ta Carte Jeune', 'Retire ton ordinateur dans ton établissement', 'Garde-le pendant toute ta scolarité'], lien: 'https://www.laregion.fr/', organisme: 'Région Occitanie' },
+    { nom: 'Pass Mutuelle Étudiant', icon: 'Stethoscope', montant: { type: 'annuel', valeur: 100, label: '100 € / an pour ta complémentaire santé' },
+      cible: (a, p) => p.etudiantSup && !p.alternant, raisons: ['Étudiant en Occitanie', 'Avec une complémentaire santé'], conditionnel: true,
+      etapes: ['Souscris une complémentaire santé', 'Fais la demande en ligne sur le site de la Région', 'Remboursement sur ton compte'], lien: 'https://www.laregion.fr/', organisme: 'Région Occitanie' },
+  ],
+  hdf: [
+    { nom: 'Carte Génération #HDF', icon: 'CreditCard', montant: { type: 'avantage', label: 'Manuels, équipement pro, fournitures' },
+      cible: (a, p) => a.statut === 'lyceen' || p.alternant, raisons: ['Lycéen ou apprenti dans les Hauts-de-France'],
+      etapes: ['Inscris-toi sur la plateforme Génération #HDF', 'Commande ta carte', 'Utilise-la chez les partenaires'], lien: 'https://www.hautsdefrance.fr/', organisme: 'Région Hauts-de-France' },
+    { nom: "En Route pour l'Emploi", icon: 'Car', montant: { type: 'avantage', label: 'Voiture prêtée pour 1 € par jour' },
+      cible: (a, p) => p.majeur && p.travaille, raisons: ['Alternant ou salarié', 'Besoin de te déplacer pour travailler'],
+      etapes: ['Vérifie ton éligibilité sur le site de la Région', 'Dépose ta demande avec ton contrat de travail', 'Récupère le véhicule'], lien: 'https://www.hautsdefrance.fr/', organisme: 'Région Hauts-de-France' },
+    { nom: 'Aide au transport aux particuliers', icon: 'Fuel', montant: { type: 'mensuel', valeur: 20, label: '20 € / mois' },
+      cible: (a, p) => p.travaille && a.distance !== 'lt30', raisons: ['Tu travailles', 'Trajet domicile-travail de plus de 20 km'], conditionnel: true,
+      etapes: ['Fais ta demande en ligne', "Joins un justificatif d'emploi", 'Versement mensuel'], lien: 'https://www.hautsdefrance.fr/', organisme: 'Région Hauts-de-France' },
+  ],
+  paca: [
+    { nom: 'Pass Zou! Études', icon: 'Bus', montant: { type: 'avantage', label: 'Transport régional (trains et cars) à tarif réduit toute l’année' },
+      cible: (a, p) => p.moins26, raisons: ['Moins de 26 ans', 'Élève, apprenti ou étudiant'],
+      etapes: ['Commande ton pass sur zou.maregionsud.fr', 'Joins ton certificat de scolarité', 'Voyage en illimité sur ton trajet'], lien: 'https://www.maregionsud.fr/', organisme: 'Région Sud' },
+    { nom: 'e-PASS JEUNES', icon: 'Sparkles', montant: { type: 'avantage', label: 'Avantages culture, sport, santé' },
+      cible: (a, p) => p.moins26, raisons: ['Jeune de la région Sud'],
+      etapes: ['Commande ton e-PASS en ligne', "Télécharge l'application", 'Profite des avantages'], lien: 'https://www.maregionsud.fr/', organisme: 'Région Sud' },
+  ],
+  ge: [
+    { nom: "Jeun'Est", icon: 'CreditCard', montant: { type: 'avantage', label: 'Aides et réductions (culture, sport, permis, équipement)' },
+      cible: (a, p) => true, raisons: ['15 à 29 ans', 'Résident dans le Grand Est'],
+      etapes: ['Crée ton compte sur jeunest.fr', 'Découvre les aides selon ton profil', 'Utilise tes avantages'], lien: 'https://www.jeunest.fr/', organisme: 'Région Grand Est' },
+  ],
+  pdl: [
+    { nom: 'e.pass jeunes', icon: 'Sparkles', montant: { type: 'avantage', label: 'Avantages culture, sport, santé, permis' },
+      cible: (a, p) => p.moins26, raisons: ['15 à 25 ans', 'Résident en Pays de la Loire'],
+      etapes: ['Commande ton e.pass sur le site de la Région', "Télécharge l'application", 'Utilise tes avantages'], lien: 'https://www.paysdelaloire.fr/', organisme: 'Région Pays de la Loire' },
+    { nom: 'Envoléo — mobilité internationale', icon: 'Globe', montant: { type: 'avantage', label: 'Aide selon durée et destination' },
+      cible: (a, p) => p.mobilite, raisons: ["Projet à l'étranger"],
+      etapes: ['Renseigne-toi auprès de ton établissement', 'Dépose ta candidature', 'Versement pendant le séjour'], lien: 'https://www.paysdelaloire.fr/', organisme: 'Région Pays de la Loire' },
+  ],
+  bre: [
+    { nom: 'Jeunes à l’international — bourse de mobilité', icon: 'Globe', montant: { type: 'avantage', label: 'Bourse selon durée et ressources' },
+      cible: (a, p) => p.mobilite, raisons: ['Étudiant ou apprenti breton', "Projet à l'étranger"],
+      etapes: ['Consulte les conditions sur bretagne.bzh', 'Dépose ta demande via ton établissement', 'Versement pendant le séjour'], lien: 'https://www.bretagne.bzh/', organisme: 'Région Bretagne' },
+    { nom: 'Aides régionales jeunes (transport BreizhGo, permis)', icon: 'Bus', montant: { type: 'avantage', label: 'Tarifs jeunes et aides selon ta situation' },
+      cible: (a, p) => p.moins26, raisons: ['Moins de 26 ans', 'Résident en Bretagne'],
+      etapes: ['Consulte les tarifs jeunes BreizhGo', 'Vérifie les aides au permis', 'Fais ta demande en ligne'], lien: 'https://www.bretagne.bzh/', organisme: 'Région Bretagne' },
+  ],
+  nor: [
+    { nom: 'Atouts Normandie', icon: 'CreditCard', montant: { type: 'annuel', valeur: 100, label: 'Avantages culture, sport, permis, BAFA' },
+      cible: (a, p) => a.age !== '25+', raisons: ['15 à 25 ans', 'Résident en Normandie'],
+      etapes: ['Inscris-toi sur atouts.normandie.fr', 'Active ton pass', 'Utilise tes avantages'], lien: 'https://atouts.normandie.fr/', organisme: 'Région Normandie' },
+  ],
+  bfc: [
+    { nom: 'Carte Avantages Jeunes', icon: 'Sparkles', montant: { type: 'avantage', label: 'Réductions culture, sport, loisirs' },
+      cible: (a, p) => p.moins26, raisons: ['Moins de 30 ans', 'Jeune en Bourgogne-Franche-Comté'],
+      etapes: ['Procure-toi la carte (souvent offerte par ton établissement)', 'Active-la', 'Profite des réductions'], lien: 'https://www.avantagesjeunes.com/', organisme: 'Région / CRIJ' },
+    { nom: 'Dynastage — stage à l’étranger', icon: 'Globe', montant: { type: 'avantage', label: 'Aide forfaitaire au stage à l’étranger' },
+      cible: (a, p) => p.mobilite, raisons: ["Stage à l'étranger prévu"],
+      etapes: ['Vérifie les conditions sur le site de la Région', 'Dépose ton dossier avant le départ', 'Versement de l’aide'], lien: 'https://www.bourgognefranchecomte.fr/', organisme: 'Région Bourgogne-Franche-Comté' },
+  ],
+  cvl: [
+    { nom: 'YEP’S', icon: 'Sparkles', montant: { type: 'avantage', label: 'Avantages culture, sport, permis, santé' },
+      cible: (a, p) => p.moins26, raisons: ['15 à 25 ans', 'Résident en Centre-Val de Loire'],
+      etapes: ['Inscris-toi sur yeps.fr', "Télécharge l'application", 'Profite des avantages'], lien: 'https://www.yeps.fr/', organisme: 'Région Centre-Val de Loire' },
+    { nom: 'Mobi-Centre — mobilité internationale', icon: 'Globe', montant: { type: 'avantage', label: 'Aide selon durée du séjour' },
+      cible: (a, p) => p.mobilite, raisons: ["Projet à l'étranger"],
+      etapes: ['Renseigne-toi auprès de ton établissement', 'Dépose ton dossier', 'Versement pendant la mobilité'], lien: 'https://www.centre-valdeloire.fr/', organisme: 'Région Centre-Val de Loire' },
+  ],
+  cor: [
+    { nom: 'Aides de la Collectivité de Corse aux étudiants', icon: 'Landmark', montant: { type: 'avantage', label: 'Bourses territoriales, aide au transport vers le continent' },
+      cible: (a, p) => p.etudiantSup || p.alternant, raisons: ['Étudiant ou apprenti corse'],
+      etapes: ['Consulte les aides de la Collectivité de Corse', 'Dépose ta demande en ligne', 'Joins ton certificat de scolarité'], lien: 'https://www.isula.corsica/', organisme: 'Collectivité de Corse' },
+  ],
+  om: [
+    { nom: 'Passeport pour la mobilité des études', icon: 'Plane', montant: { type: 'avantage', label: 'Billet d’avion aller-retour pris en charge (50 à 100 %)' },
+      cible: (a, p) => p.etudiantSup && a.distance === 'gt250', raisons: ['Étudiant ultramarin', 'Études hors de ton territoire'], conditionnel: true,
+      etapes: ['Crée ton dossier sur ladom.fr', 'Joins ton inscription et tes justificatifs', 'LADOM émet ton billet'], lien: 'https://www.ladom.fr/', organisme: 'LADOM' },
+    { nom: 'Aides de ta collectivité (bourses, transport, logement)', icon: 'Landmark', montant: { type: 'avantage', label: 'Selon ton territoire' },
+      cible: (a, p) => true, raisons: ['Résident en outre-mer'],
+      etapes: ['Consulte le site de ta collectivité (région, département ou collectivité unique)', 'Vérifie les calendriers de dépôt', 'Dépose ta demande'], lien: 'https://www.ladom.fr/', organisme: 'Collectivité territoriale' },
+  ],
+};
+
+/* Socle commun valable dans toutes les régions. */
+function aidesSocleRegional(a, p, regionLabel) {
+  const out = [];
+  if (p.majeur && a.age !== '25+' && (['tres_modestes', 'modestes'].includes(a.revParents) || p.ase || a.revPerso === '0')) {
+    out.push({
+      nom: "Fonds d'aide aux jeunes (FAJ)", icon: 'LifeBuoy', organisme: 'Département',
+      montant: { type: 'avantage', label: 'Aide ponctuelle en cas de difficulté' },
+      raisons: ['18 à 25 ans', 'Ressources faibles ou situation fragile'],
+      etapes: ['Contacte la mission locale ou le CCAS de ta ville', 'Présente ta situation et ton projet', 'Décision rapide en cas d’urgence'],
+      lien: LIENS.unJeune, action: 'Voir les aides',
+    });
+  }
+  if (['locataire', 'coloc'].includes(a.logement)) {
+    out.push({
+      nom: 'Fonds de solidarité pour le logement (FSL)', icon: 'Home', organisme: 'Département', categorie: 'logement',
+      montant: { type: 'avantage', label: 'Aide au dépôt de garantie, 1er loyer, factures' },
+      raisons: ['Locataire', 'Sous condition de ressources'], conditionnel: true,
+      etapes: ['Contacte le service social de ton département', 'Constitue ton dossier', 'Aide sous forme de subvention ou de prêt'],
+      lien: LIENS.servicePublic, action: 'En savoir plus',
+    });
+  }
+  return out;
+}
+
+function computeAides(a) {
+  const p = profil(a);
+  const region = REGIONS.find((r) => r.id === a.region);
+  const nationales = aidesNationales(a, p);
+  const regionales = (AIDES_REGIONALES[a.region] || [])
+    .filter((x) => x.cible(a, p))
+    .concat(aidesSocleRegional(a, p, region && region.label))
+    .map((x, i) => ({
+      ...x,
+      id: 'reg-' + i,
+      categorie: x.categorie || 'region',
+      regional: true,
+      action: x.action || 'Faire la demande',
+      raisons: [region ? region.label : 'Ta région'].concat(x.raisons || []),
+    }));
+  const aides = nationales.concat(regionales);
+
+  const totalMensuel = aides.filter((x) => x.montant.type === 'mensuel').reduce((s, x) => s + x.montant.valeur, 0);
+  const totalAnnuel = aides.filter((x) => x.montant.type === 'annuel').reduce((s, x) => s + x.montant.valeur, 0);
+  return { aides, totalMensuel, totalAnnuel, bourse: estimerBourse(a, p) };
+}
+
+/* Questions affichées : on ajoute « mention » seulement si elle est utile. */
+function questionsActives(a) {
+  // Pas de question « loyer » pour qui vit chez ses parents (loyer = Aucun).
+  const qs = QUESTIONS.filter((q) => !(q.id === 'loyer' && a.logement === 'parents'));
+  const p = profil(a);
+  if (a.niveau === 'bac12' && a.revParents && estimerBourse(a, p).eligible) qs.push(QUESTION_MENTION);
+  return qs;
+}
+
+/* Récapitulatif texte pour l'export. */
+function genererRecap(a, res) {
+  const L = [];
+  L.push('MES AIDES ÉTUDIANT — RÉCAPITULATIF');
+  L.push('Généré le ' + new Date().toLocaleDateString('fr-FR') + ' — estimations indicatives');
+  L.push('');
+  L.push('MON PROFIL');
+  QUESTIONS.forEach((q) => {
+    const v = a[q.id];
+    const val = Array.isArray(v) ? v.map((x) => lib(q.id, x)).join(', ') : lib(q.id, v);
+    L.push('• ' + q.titre.replace(/ \?$/, '') + ' : ' + val);
+  });
+  L.push('');
+  L.push(`MES AIDES (${res.aides.length})`);
+  L.push(`Estimation : ${euros(res.totalMensuel)} / mois + ${euros(res.totalAnnuel)} en ponctuel ou annuel`);
+  CATEGORIES.filter((c) => c.id !== 'toutes').forEach((c) => {
+    const items = res.aides.filter((x) => x.categorie === c.id);
+    if (!items.length) return;
+    L.push('');
+    L.push('— ' + c.label.toUpperCase());
+    items.forEach((x) => {
+      L.push(`• ${x.nom} (${x.organisme}) : ${x.montant.label}${x.conditionnel ? ' [sous condition]' : ''}`);
+      L.push(`  Démarche : ${x.etapes[0]} → ${x.lien}`);
+    });
+  });
+  L.push('');
+  L.push('Ces montants sont indicatifs. Seule la décision de l’organisme fait foi.');
+  return L.join('\n');
+}
+
+/* =====================================================================
+   3. INTERFACE
+   ===================================================================== */
+
+function Header({ onHome }) {
+  return (
+    <header className="bg-white border-b border-slate-200 no-print">
+      <div className="max-w-5xl mx-auto px-4 py-3 flex items-center gap-3">
+        <button onClick={onHome} className="flex items-center gap-3 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-marianne-900 rounded">
+          <div className="flex h-8 w-1.5 overflow-hidden rounded-sm" aria-hidden="true">
+            <span className="w-1/3 bg-marianne-900" /><span className="w-1/3 bg-white border-y border-slate-200" /><span className="w-1/3 bg-rouge" />
+          </div>
+          <div>
+            <p className="font-extrabold text-marianne-900 leading-tight">Mes Aides Étudiant</p>
+            <p className="text-xs text-slate-500 leading-tight">Simulateur d'aides pour les jeunes en France</p>
+          </div>
+        </button>
+        <span className="ml-auto hidden sm:inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full">
+          <Icon name="Lock" className="w-3.5 h-3.5" /> 100 % anonyme
+        </span>
+      </div>
+    </header>
+  );
+}
+
+function Accueil({ onStart }) {
+  return (
+    <main className="max-w-3xl mx-auto px-4 py-10 sm:py-16 fade-in">
+      <p className="text-sm font-semibold text-marianne-900 uppercase tracking-wide">Étudiants, alternants, lycéens</p>
+      <h1 className="mt-2 text-3xl sm:text-4xl font-extrabold text-slate-900 leading-tight">
+        Découvre en 2 minutes les aides auxquelles tu as droit
+      </h1>
+      <p className="mt-4 text-lg text-slate-600">
+        Réponds à 12 questions simples (ou moins). On croise ta situation et ta région pour te montrer les aides nationales
+        (CAF, CROUS, Action Logement…) et régionales, avec les montants estimés et les démarches.
+      </p>
+
+      <div className="mt-8 rounded-xl border border-emerald-200 bg-emerald-50 p-5 flex gap-4">
+        <Icon name="ShieldCheck" className="w-7 h-7 text-emerald-700 shrink-0" />
+        <div>
+          <p className="font-semibold text-emerald-900">Tes réponses restent sur ton appareil</p>
+          <ul className="mt-1 text-sm text-emerald-900/80 space-y-0.5">
+            <li>Aucun nom, email ou adresse demandé</li>
+            <li>Rien n'est envoyé ni enregistré : pas de serveur, pas de cookies</li>
+            <li>Tout s'efface quand tu fermes la page</li>
+          </ul>
+        </div>
+      </div>
+
+      <button onClick={onStart}
+        className="mt-8 inline-flex items-center gap-2 rounded-lg bg-marianne-900 px-6 py-3.5 text-white font-semibold hover:bg-marianne-700 focus:outline-none focus-visible:ring-4 focus-visible:ring-marianne-200 transition">
+        Commencer <Icon name="ArrowRight" className="w-5 h-5" />
+      </button>
+
+      <div className="mt-12 grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
+        {[
+          ['Home', 'Logement', 'APL, Visale, Mobili-Jeune…'],
+          ['GraduationCap', 'Études', 'Bourse CROUS, mérite, mobilité…'],
+          ['MapPin', 'Ta région', 'Pass, cartes jeunes, permis…'],
+        ].map(([ic, t, d]) => (
+          <div key={t} className="rounded-lg bg-white border border-slate-200 p-4">
+            <Icon name={ic} className="w-5 h-5 text-marianne-900" />
+            <p className="mt-2 font-semibold">{t}</p>
+            <p className="text-slate-500">{d}</p>
+          </div>
+        ))}
+      </div>
+    </main>
+  );
+}
+
+function ProgressBar({ index, total }) {
+  const pct = Math.round(((index + 1) / total) * 100);
+  return (
+    <div>
+      <div className="flex justify-between text-xs font-medium text-slate-500 mb-1.5">
+        <span>Question {index + 1} sur {total}</span><span>{pct} %</span>
+      </div>
+      <div className="h-2 rounded-full bg-slate-200 overflow-hidden" role="progressbar" aria-valuenow={pct} aria-valuemin="0" aria-valuemax="100">
+        <div className="h-full bg-marianne-900 transition-all duration-300" style={{ width: pct + '%' }} />
+      </div>
+    </div>
+  );
+}
+
+function OptionCard({ option, selected, onClick, multiple }) {
+  return (
+    <button type="button" onClick={onClick} role={multiple ? 'checkbox' : 'radio'} aria-checked={selected}
+      className={'w-full text-left rounded-lg border-2 px-4 py-3.5 flex items-center gap-3 transition focus:outline-none focus-visible:ring-4 focus-visible:ring-marianne-200 ' +
+        (selected ? 'border-marianne-900 bg-marianne-50' : 'border-slate-200 bg-white hover:border-marianne-500')}>
+      <span className={'shrink-0 flex items-center justify-center w-5 h-5 border-2 ' + (multiple ? 'rounded ' : 'rounded-full ') +
+        (selected ? 'border-marianne-900 bg-marianne-900 text-white' : 'border-slate-300')}>
+        {selected && <Icon name="Check" className="w-3.5 h-3.5" strokeWidth={3} />}
+      </span>
+      <span>
+        <span className="block font-medium text-slate-900">{option.l}</span>
+        {option.d && <span className="block text-sm text-slate-500">{option.d}</span>}
+      </span>
+    </button>
+  );
+}
+
+function Questionnaire({ answers, setAnswers, startIndex, onDone, onHome }) {
+  const [index, setIndex] = useState(startIndex || 0);
+  const qs = questionsActives(answers);
+  const q = qs[Math.min(index, qs.length - 1)];
+  const value = answers[q.id];
+  const answered = q.multiple ? (value || []).length > 0 : value !== undefined;
+  const headingRef = useRef(null);
+
+  useEffect(() => { headingRef.current && headingRef.current.focus(); }, [index]);
+
+  const next = (ans) => {
+    const list = questionsActives(ans || answers);
+    if (index + 1 >= list.length) onDone();
+    else setIndex(index + 1);
+  };
+
+  const choose = (v) => {
+    if (q.multiple) {
+      let cur = (value || []).slice();
+      if (v === 'aucune') cur = cur.includes('aucune') ? [] : ['aucune'];
+      else {
+        cur = cur.filter((x) => x !== 'aucune');
+        cur = cur.includes(v) ? cur.filter((x) => x !== v) : cur.concat(v);
+      }
+      setAnswers({ ...answers, [q.id]: cur });
+    } else {
+      const nouv = { ...answers, [q.id]: v };
+      // Pas de loyer si on vit chez ses parents : on pré-remplit « Aucun ».
+      if (q.id === 'logement' && v === 'parents') nouv.loyer = '0';
+      setAnswers(nouv);
+      setTimeout(() => next(nouv), 180);
+    }
+  };
+
+  return (
+    <main className="max-w-2xl mx-auto px-4 py-8 fade-in">
+      <ProgressBar index={index} total={qs.length} />
+      <div key={q.id} className="mt-8 fade-in">
+        <div className="flex items-center gap-3">
+          <span className="flex items-center justify-center w-10 h-10 rounded-full bg-marianne-100 text-marianne-900">
+            <Icon name={q.icon} className="w-5 h-5" />
+          </span>
+          <h2 ref={headingRef} tabIndex={-1} className="text-xl sm:text-2xl font-bold text-slate-900 focus:outline-none">{q.titre}</h2>
+        </div>
+        {q.aide && <p className="mt-3 text-sm text-slate-500">{q.aide}</p>}
+        <div role={q.multiple ? 'group' : 'radiogroup'} aria-label={q.titre}
+          className={'mt-6 grid gap-2.5 ' + (q.grille ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1')}>
+          {q.options.map((o) => (
+            <OptionCard key={o.v} option={o} multiple={q.multiple}
+              selected={q.multiple ? (value || []).includes(o.v) : value === o.v}
+              onClick={() => choose(o.v)} />
+          ))}
+        </div>
+      </div>
+
+      <div className="mt-8 flex items-center justify-between gap-3">
+        <button onClick={() => (index === 0 ? onHome() : setIndex(index - 1))}
+          className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2.5 font-medium text-marianne-900 hover:bg-marianne-50 focus:outline-none focus-visible:ring-4 focus-visible:ring-marianne-200">
+          <Icon name="ArrowLeft" className="w-4 h-4" /> Précédent
+        </button>
+        <button onClick={() => next()} disabled={!answered}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-marianne-900 px-5 py-2.5 font-semibold text-white hover:bg-marianne-700 disabled:bg-slate-300 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-4 focus-visible:ring-marianne-200">
+          {index + 1 >= qs.length ? 'Voir mes aides' : 'Suivant'} <Icon name="ArrowRight" className="w-4 h-4" />
+        </button>
+      </div>
+    </main>
+  );
+}
+
+function SummaryBanner({ res }) {
+  return (
+    <section className="rounded-xl bg-marianne-900 text-white p-5 sm:p-6">
+      <p className="text-marianne-200 text-sm font-medium">Résultat de ta simulation</p>
+      <p className="mt-1 text-2xl sm:text-3xl font-extrabold">
+        {res.aides.length} aide{res.aides.length > 1 ? 's' : ''} détectée{res.aides.length > 1 ? 's' : ''}
+      </p>
+      <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="rounded-lg bg-white/10 p-4">
+          <p className="text-sm text-marianne-100">Estimation mensuelle</p>
+          <p className="text-2xl font-bold text-emerald-300">≈ {euros(res.totalMensuel)} <span className="text-base font-medium">/ mois</span></p>
+        </div>
+        <div className="rounded-lg bg-white/10 p-4">
+          <p className="text-sm text-marianne-100">Aides ponctuelles ou annuelles</p>
+          <p className="text-2xl font-bold text-emerald-300">≈ {euros(res.totalAnnuel)}</p>
+        </div>
+      </div>
+      <p className="mt-3 text-xs text-marianne-100">Estimations indicatives, hors avantages en nature (Visale, repas à 1 €, réductions…).</p>
+    </section>
+  );
+}
+
+function AideCard({ aide }) {
+  const cat = CATEGORIES.find((c) => c.id === aide.categorie);
+  return (
+    <article className="rounded-xl border border-slate-200 bg-white p-5 flex flex-col fade-in">
+      <div className="flex items-start gap-3">
+        <span className="flex items-center justify-center w-10 h-10 rounded-lg bg-marianne-50 text-marianne-900 shrink-0">
+          <Icon name={aide.icon} className="w-5 h-5" />
+        </span>
+        <div className="min-w-0">
+          <h3 className="font-bold text-slate-900 leading-snug">{aide.nom}</h3>
+          <p className="text-sm text-slate-500">{aide.organisme}{cat ? ' · ' + cat.label : ''}</p>
+        </div>
+      </div>
+
+      <p className={'mt-4 text-lg font-bold ' + (aide.montant.type === 'avantage' ? 'text-marianne-900' : 'text-emerald-700')}>{aide.montant.label}</p>
+      {aide.conditionnel && (
+        <span className="mt-1 inline-flex self-start items-center gap-1 text-xs font-medium text-amber-800 bg-amber-50 px-2 py-0.5 rounded">
+          <Icon name="AlertCircle" className="w-3.5 h-3.5" /> Sous condition, à vérifier
+        </span>
+      )}
+
+      <div className="mt-4 rounded-lg bg-emerald-50 p-3">
+        <p className="text-xs font-semibold text-emerald-800 uppercase tracking-wide">Pourquoi tu es éligible</p>
+        <ul className="mt-1.5 flex flex-wrap gap-1.5">
+          {aide.raisons.map((r) => (
+            <li key={r} className="text-xs bg-white text-emerald-900 border border-emerald-200 rounded-full px-2 py-0.5">{r}</li>
+          ))}
+        </ul>
+      </div>
+
+      <ol className="mt-4 space-y-2 text-sm text-slate-700">
+        {aide.etapes.map((e, i) => (
+          <li key={i} className="flex gap-2.5">
+            <span className="flex items-center justify-center w-5 h-5 rounded-full bg-marianne-100 text-marianne-900 text-xs font-bold shrink-0">{i + 1}</span>
+            <span>{e}</span>
+          </li>
+        ))}
+      </ol>
+      {aide.note && <p className="mt-3 text-xs text-slate-500">{aide.note}</p>}
+
+      <a href={aide.lien} target="_blank" rel="noopener noreferrer"
+        className="mt-auto pt-1 inline-flex items-center justify-center gap-1.5 rounded-lg border-2 border-marianne-900 px-4 py-2.5 text-sm font-semibold text-marianne-900 hover:bg-marianne-900 hover:text-white transition focus:outline-none focus-visible:ring-4 focus-visible:ring-marianne-200">
+        {aide.action || 'Simuler / Faire la demande'} <Icon name="ExternalLink" className="w-4 h-4" />
+      </a>
+    </article>
+  );
+}
+
+function ExportModal({ texte, onClose }) {
+  const [copie, setCopie] = useState(false);
+  const ref = useRef(null);
+  const copier = async () => {
+    try {
+      await navigator.clipboard.writeText(texte);
+    } catch (e) {
+      ref.current.select();
+      document.execCommand('copy');
+    }
+    setCopie(true);
+    setTimeout(() => setCopie(false), 2000);
+  };
+  useEffect(() => {
+    const onKey = (e) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-label="Mon récapitulatif">
+      <div className="bg-white w-full sm:max-w-2xl rounded-t-2xl sm:rounded-2xl p-5 max-h-[90vh] flex flex-col">
+        <div className="flex items-center justify-between no-print">
+          <h2 className="text-lg font-bold">Mon récapitulatif</h2>
+          <button onClick={onClose} aria-label="Fermer" className="p-2 rounded hover:bg-slate-100"><Icon name="X" /></button>
+        </div>
+        <div id="zone-impression" className="mt-3 flex-1 min-h-0">
+          <textarea ref={ref} readOnly value={texte}
+            className="w-full h-72 sm:h-96 font-mono text-xs leading-relaxed border border-slate-200 rounded-lg p-3 resize-none focus:outline-none" />
+        </div>
+        <div className="mt-4 flex flex-wrap gap-2 no-print">
+          <button onClick={copier} className="inline-flex items-center gap-1.5 rounded-lg bg-marianne-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-marianne-700">
+            <Icon name={copie ? 'Check' : 'Copy'} className="w-4 h-4" /> {copie ? 'Copié !' : 'Copier'}
+          </button>
+          <button onClick={() => window.print()} className="inline-flex items-center gap-1.5 rounded-lg border-2 border-marianne-900 px-4 py-2 text-sm font-semibold text-marianne-900 hover:bg-marianne-50">
+            <Icon name="Printer" className="w-4 h-4" /> Imprimer / PDF
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Resultats({ answers, onEdit, onReset }) {
+  const res = useMemo(() => computeAides(answers), [answers]);
+  const [filtre, setFiltre] = useState('toutes');
+  const [exportOuvert, setExportOuvert] = useState(false);
+  const visibles = filtre === 'toutes' ? res.aides : res.aides.filter((x) => x.categorie === filtre);
+  const region = REGIONS.find((r) => r.id === answers.region);
+
+  return (
+    <main className="max-w-5xl mx-auto px-4 py-8 fade-in">
+      <SummaryBanner res={res} />
+
+      <div className="mt-4 flex flex-wrap gap-2 no-print">
+        <button onClick={onEdit} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium hover:border-marianne-900">
+          <Icon name="Pencil" className="w-4 h-4" /> Modifier mes réponses
+        </button>
+        <button onClick={() => setExportOuvert(true)} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium hover:border-marianne-900">
+          <Icon name="FileText" className="w-4 h-4" /> Exporter / Copier mon récapitulatif
+        </button>
+        <button onClick={onReset} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium hover:border-rouge hover:text-rouge">
+          <Icon name="RotateCcw" className="w-4 h-4" /> Recommencer à zéro
+        </button>
+      </div>
+
+      {!res.bourse.eligible && (answers.statut !== 'lyceen' || answers.niveau !== 'bac') && (
+        <p className="mt-4 text-sm text-slate-600 bg-white border border-slate-200 rounded-lg p-3">
+          <Icon name="Info" className="w-4 h-4 inline -mt-0.5 mr-1 text-marianne-900" />
+          Pas de bourse CROUS estimée : {res.bourse.raisonsRefus.join(' ; ')}.
+          Ton échelon réel peut différer : <a className="underline text-marianne-900" href={LIENS.simuCrous} target="_blank" rel="noopener noreferrer">vérifie sur le simulateur CROUS</a>.
+        </p>
+      )}
+
+      <nav className="mt-6 -mx-4 px-4 overflow-x-auto no-print" aria-label="Filtrer par catégorie">
+        <div className="flex gap-2 w-max">
+          {CATEGORIES.map((c) => {
+            const n = c.id === 'toutes' ? res.aides.length : res.aides.filter((x) => x.categorie === c.id).length;
+            const actif = filtre === c.id;
+            return (
+              <button key={c.id} onClick={() => setFiltre(c.id)} aria-pressed={actif}
+                className={'inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-medium border transition ' +
+                  (actif ? 'bg-marianne-900 text-white border-marianne-900' : 'bg-white text-slate-700 border-slate-300 hover:border-marianne-900')}>
+                <Icon name={c.icon} className="w-4 h-4" /> {c.label}
+                <span className={'text-xs rounded-full px-1.5 ' + (actif ? 'bg-white/20' : 'bg-slate-100')}>{n}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {visibles.length ? (
+        <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-4">
+          {visibles.map((x) => <AideCard key={x.id} aide={x} />)}
+        </div>
+      ) : (
+        <p className="mt-8 text-center text-slate-500">Aucune aide dans cette catégorie pour ta situation.</p>
+      )}
+
+      <section className="mt-8 rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600">
+        <p className="font-semibold text-slate-800">Pour aller plus loin</p>
+        <p className="mt-1">
+          Compare avec le simulateur officiel <a className="underline text-marianne-900" href={LIENS.unJeune} target="_blank" rel="noopener noreferrer">1jeune1solution</a>
+          {region ? <> et consulte les aides de ta région ({region.label}) et de ton département.</> : '.'}
+        </p>
+      </section>
+
+      {exportOuvert && <ExportModal texte={genererRecap(answers, res)} onClose={() => setExportOuvert(false)} />}
+    </main>
+  );
+}
+
+function Footer() {
+  return (
+    <footer className="max-w-5xl mx-auto px-4 py-8 text-xs text-slate-500 no-print">
+      <p>Montants indicatifs, vérifiés le {DATE_VERIFICATION} (barème des bourses 2025-2026, pass Culture depuis mars 2025, repas à 1 € depuis mai 2026). Seule la décision de l'organisme fait foi.</p>
+      <p className="mt-1">Aucune donnée n'est collectée : l'application fonctionne entièrement dans ton navigateur.</p>
+    </footer>
+  );
+}
+
+function App() {
+  const [ecran, setEcran] = useState('accueil'); // accueil | questions | resultats
+  const [answers, setAnswers] = useState({});
+  const [startIndex, setStartIndex] = useState(0);
+
+  useEffect(() => { window.scrollTo(0, 0); }, [ecran]);
+
+  const reset = () => { setAnswers({}); setStartIndex(0); setEcran('accueil'); };
+
+  return (
+    <div className="min-h-screen flex flex-col">
+      <Header onHome={() => setEcran('accueil')} />
+      <div className="flex-1">
+        {ecran === 'accueil' && <Accueil onStart={() => { setStartIndex(0); setEcran('questions'); }} />}
+        {ecran === 'questions' && (
+          <Questionnaire answers={answers} setAnswers={setAnswers} startIndex={startIndex}
+            onDone={() => setEcran('resultats')} onHome={() => setEcran('accueil')} />
+        )}
+        {ecran === 'resultats' && (
+          <Resultats answers={answers} onEdit={() => { setStartIndex(0); setEcran('questions'); }} onReset={reset} />
+        )}
+      </div>
+      <Footer />
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>
